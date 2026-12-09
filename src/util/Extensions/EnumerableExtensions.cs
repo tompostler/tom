@@ -15,14 +15,7 @@ namespace Unlimitedinf.Utilities.Extensions
         /// <summary>
         /// Convert an array of bytes to its lowercase hexadecimal format (usually for a cryptographic hash)
         /// </summary>
-        /// <remarks>
-        /// BitConverter averages 50% faster than using a StringBuilder with every byte.ToString("x2")
-        /// </remarks>
-#if NET10_0_OR_GREATER
         public static string ToLowercaseHash(this byte[] @this) => Convert.ToHexStringLower(@this);
-#else
-        public static string ToLowercaseHash(this byte[] @this) => BitConverter.ToString(@this).Replace("-", "").ToLowerInvariant();
-#endif
 
         /// <summary>
         /// Calculate the medain of an enumerable. Attempts to convert to doubles.
@@ -47,21 +40,5 @@ namespace Unlimitedinf.Utilities.Extensions
                 return Convert.ToDouble(source.ElementAt(midpoint));
             }
         }
-
-#if NET8_0
-        /// <summary>
-        /// Shuffle a list in place.
-        /// </summary>
-        public static void Shuffle(this System.Collections.IList @this)
-        {
-            int currentIndex = @this.Count;
-            while (currentIndex > 1)
-            {
-                currentIndex--;
-                int targetIndex = Random.Shared.Next(currentIndex + 1);
-                (@this[currentIndex], @this[targetIndex]) = (@this[targetIndex], @this[currentIndex]);
-            }
-        }
-#endif
     }
 }
