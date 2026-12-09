@@ -13,6 +13,7 @@
     <!-- Everything else -->
     <PackageVersion Include="Nerdbank.GitVersioning" Version="3.10.94" />
     <PackageVersion Include="ScottPlot" Version="5.1.59" />
+    <!-- Used directly in util, as well as through ScottPlot for charts. Kept on the major version ScottPlot is built against, so move to SkiaSharp 4.x only once ScottPlot does. -->
     <PackageVersion Include="SkiaSharp" Version="3.119.4" />
     <PackageVersion Include="System.CommandLine" Version="3.0.1" />
   </ItemGroup>
