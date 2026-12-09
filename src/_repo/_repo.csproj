@@ -1,13 +1,13 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.Build.NoTargets/3.7.134">
 
+  <!-- Only here to show the repo's non-project files in the solution; builds nothing. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="$(RepoRoot)\.claude\**\*" Link=".claude\%(RecursiveDir)\%(Filename)%(Extension)" />
     <None Include="$(RepoRoot)\build\**\*" Link="build\%(RecursiveDir)\%(Filename)%(Extension)" />
-    <None Include="$(RepoRoot)\deployment\**\*" Link="deployment\%(RecursiveDir)\%(Filename)%(Extension)" />
-    <None Include="$(RepoRoot)\src\*" Link="src\%(RecursiveDir)\%(Filename)%(Extension)" />
     <None Include="$(RepoRoot)\*" Link="%(RecursiveDir)\%(Filename)%(Extension)" />
   </ItemGroup>
 

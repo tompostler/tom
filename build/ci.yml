@@ -36,7 +36,7 @@ steps:
   displayName: NuGet package caching
   inputs:
     # Use major and minor version to poison the cache.
-    key: '$(NBGV_VersionMajor) | $(NBGV_VersionMinor) | $(Build.SourcesDirectory)/src/Directory.Packages.props'
+    key: '$(NBGV_VersionMajor) | $(NBGV_VersionMinor) | $(Build.SourcesDirectory)/Directory.Packages.props'
     restoreKeys: |
       $(NBGV_VersionMajor) | $(NBGV_VersionMinor)
     path: $(NUGET_PACKAGES)
