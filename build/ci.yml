@@ -16,9 +16,9 @@ steps:
   submodules: true
 
 - task: UseDotNet@2
-  displayName: Use net11
+  displayName: Use dotnet from global.json
   inputs:
-    version: 11.x
+    useGlobalJson: true
 
 # The tests also target net10.0, and the tool installer hides the agent's preinstalled runtimes, so install the net10 runtime alongside the net11 sdk.
 - task: UseDotNet@2
@@ -27,9 +27,10 @@ steps:
     packageType: runtime
     version: 10.x
 
-- powershell: |
-    dotnet tool install nbgv --global --version 3.10.*;
-    nbgv cloud --all-vars;
+- powershell: dotnet tool restore
+  displayName: Restore dotnet tools
+
+- powershell: dotnet nbgv cloud --all-vars
   displayName: nbgv
 
 - task: Cache@2
