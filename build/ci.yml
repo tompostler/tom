@@ -15,6 +15,12 @@ steps:
 - checkout: self
   submodules: true
 
+- pwsh: |
+    Get-ChildItem -Path Env: | ForEach-Object {
+      Write-Host "$($_.Name) = $($_.Value)";
+    }
+  displayName: Show env vars
+
 - task: UseDotNet@2
   displayName: Use dotnet from global.json
   inputs:
@@ -27,10 +33,10 @@ steps:
     packageType: runtime
     version: 10.x
 
-- powershell: dotnet tool restore
+- pwsh: dotnet tool restore
   displayName: Restore dotnet tools
 
-- powershell: dotnet nbgv cloud --all-vars
+- pwsh: dotnet nbgv cloud --all-vars
   displayName: nbgv
 
 - task: Cache@2
@@ -55,11 +61,13 @@ steps:
     projects: src/tom.slnx
     arguments: '--no-restore --configuration Debug --property:PackageOutputPath=$(Build.ArtifactStagingDirectory)'
 
-- powershell: |
+- pwsh: |
     Add-Type -AssemblyName System.IO.Compression.FileSystem;
     $nupkgPath = (Get-ChildItem '$(Build.ArtifactStagingDirectory)' -Filter 'Unlimitedinf.Tom.*.nupkg' |
         Where-Object { $_.Name -notlike '*.contracts.*' } |
         Select-Object -First 1).FullName;
+    $sizeBefore = (Get-Item $nupkgPath).Length;
+    Write-Host "Size before trim: $([math]::Round($sizeBefore / 1MB, 2)) MB";
     Write-Host "Trimming runtimes in: $nupkgPath";
     $zip = [System.IO.Compression.ZipFile]::Open($nupkgPath, 'Update');
     $toRemove = @($zip.Entries | Where-Object {
@@ -69,6 +77,10 @@ steps:
     Write-Host "Removing $($toRemove.Count) entries";
     $toRemove | ForEach-Object { Write-Host "  $($_.FullName)"; $_.Delete() };
     $zip.Dispose();
+
+    $sizeAfter = (Get-Item $nupkgPath).Length;
+    $pct = [math]::Round(($sizeBefore - $sizeAfter) / $sizeBefore * 100, 1);
+    Write-Host "Size after trim: $([math]::Round($sizeAfter / 1MB, 2)) MB ($pct% smaller)";
   displayName: Trim runtimes from tool nupkg
 
 - task: DotNetCoreCLI@2
@@ -98,7 +110,7 @@ steps:
     zipAfterPublish: false
     modifyOutputPath: false
 
-- powershell: |
+- pwsh: |
     Rename-Item -Path '$(Build.ArtifactStagingDirectory)/tom.exe/linux-x64/Unlimitedinf.Tom.Exe' -NewName 'tom' -Force -Verbose;
     Rename-Item -Path '$(Build.ArtifactStagingDirectory)/tom.exe/win-x64/Unlimitedinf.Tom.Exe.exe' -NewName 'tom.exe' -Force -Verbose;
   displayName: Rename self-contained output files
@@ -118,7 +130,7 @@ steps:
     artifactName: drop
     publishLocation: Container
 
-- powershell: |
+- pwsh: |
     # .DESCRIPTION
     # This is needed since VSTS "Tag build on success" is tagging ALL the builds. This, as a build task, can be conditionalized to only run on the master branches.
     # In order for this to work for a build/release phase, you MUST check the box to "Allow scripts to access OAuth token".
@@ -152,14 +164,14 @@ steps:
     nuGetFeedType: external
     publishFeedCredentials: f3d8b226-1860-4e09-81b1-d0a4d3ffcb6f
 
-- powershell: |
+- pwsh: |
     $body = @{
       BuildNumber = '$(Build.BuildNumber)';
     } | ConvertTo-Json;
     Invoke-WebRequest -Uri '$(logicappuri-unlimitedinf-update-version-file)' -Method POST -ContentType 'application/json' -Body $body -UseBasicParsing;
   displayName: Update Version file
 
-- powershell: |
+- pwsh: |
     $shortSha = '$(Build.SourceVersion)'.Substring(0, 7);
     $body = @{
       Title = "Deployment of $(Build.DefinitionName) $(Build.BuildNumber)+$shortSha was successful";
@@ -168,7 +180,7 @@ steps:
     Invoke-RestMethod -Method Post -Uri https://po.tcp.wtf/randommessage -Headers @{ 'x-api-key' = '$(pobot-api-key)' } -ContentType 'application/json' -Body $body;
   displayName: Post deployment message (success)
 
-- powershell: |
+- pwsh: |
     $shortSha = '$(Build.SourceVersion)'.Substring(0, 7);
     $body = @{
       Title = "Deployment of $(Build.DefinitionName) $(Build.BuildNumber)+$shortSha was successful";
