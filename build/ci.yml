@@ -1,5 +1,20 @@
+# Every commit to main builds and tests, so a break shows up on the commit that caused it.
+# Publishing (tag, NuGet push, version file, pobot) only happens in the release stage, twice a day or when queued by hand.
 trigger:
-- main
+  batch: false
+  branches:
+    include:
+    - main
+
+schedules:
+# UTC, so 6am and 6pm Central in winter and 7am and 7pm in summer.
+- cron: '0 0,12 * * *'
+  displayName: Twice-daily release
+  branches:
+    include:
+    - main
+  # Skip the run when main has not changed since the last successful scheduled run.
+  always: false
 
 name: '$(Date:%y).$(DayOfYear).$(Rev:r)'
 
@@ -10,182 +25,213 @@ variables:
 - group: tompostler
 - name: NUGET_PACKAGES
   value: $(Pipeline.Workspace)/.nuget/packages
+- name: isRelease
+  value: $[and(in(variables['Build.Reason'], 'Schedule', 'Manual'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))]
 
-steps:
-- checkout: self
-  submodules: true
+stages:
 
-- pwsh: |
-    Get-ChildItem -Path Env: | ForEach-Object {
-      Write-Host "$($_.Name) = $($_.Value)";
-    }
-  displayName: Show env vars
+- stage: Build
+  jobs:
+  - job: Build
+    steps:
+    - checkout: self
+      submodules: true
 
-- task: UseDotNet@2
-  displayName: Use dotnet from global.json
-  inputs:
-    useGlobalJson: true
+    - pwsh: |
+        Get-ChildItem -Path Env: | ForEach-Object {
+          Write-Host "$($_.Name) = $($_.Value)";
+        }
+      displayName: Show env vars
 
-# The tests also target net10.0, and the tool installer hides the agent's preinstalled runtimes, so install the net10 runtime alongside the net11 sdk.
-- task: UseDotNet@2
-  displayName: Use net10 runtime
-  inputs:
-    packageType: runtime
-    version: 10.x
+    - task: UseDotNet@2
+      displayName: Use dotnet from global.json
+      inputs:
+        useGlobalJson: true
 
-- pwsh: dotnet tool restore
-  displayName: Restore dotnet tools
+    # The tests also target net10.0, and the tool installer hides the agent's preinstalled runtimes, so install the net10 runtime alongside the net11 sdk.
+    - task: UseDotNet@2
+      displayName: Use net10 runtime
+      inputs:
+        packageType: runtime
+        version: 10.x
 
-- pwsh: dotnet nbgv cloud --all-vars
-  displayName: nbgv
+    - pwsh: dotnet tool restore
+      displayName: Restore dotnet tools
 
-- task: Cache@2
-  displayName: NuGet package caching
-  inputs:
-    # Use major and minor version to poison the cache.
-    key: '$(NBGV_VersionMajor) | $(NBGV_VersionMinor) | $(Build.SourcesDirectory)/Directory.Packages.props'
-    restoreKeys: |
-      $(NBGV_VersionMajor) | $(NBGV_VersionMinor)
-    path: $(NUGET_PACKAGES)
+    - pwsh: dotnet nbgv cloud --all-vars
+      displayName: nbgv
 
-- task: DotNetCoreCLI@2
-  displayName: Restore packages
-  inputs:
-    command: restore
-    projects: src/tom.slnx
+    - task: Cache@2
+      displayName: NuGet package caching
+      inputs:
+        # Use major and minor version to poison the cache.
+        key: '$(NBGV_VersionMajor) | $(NBGV_VersionMinor) | $(Build.SourcesDirectory)/Directory.Packages.props'
+        restoreKeys: |
+          $(NBGV_VersionMajor) | $(NBGV_VersionMinor)
+        path: $(NUGET_PACKAGES)
 
-- task: DotNetCoreCLI@2
-  displayName: Build solution
-  inputs:
-    command: build
-    projects: src/tom.slnx
-    arguments: '--no-restore --configuration Debug --property:PackageOutputPath=$(Build.ArtifactStagingDirectory)'
+    - task: DotNetCoreCLI@2
+      displayName: Restore packages
+      inputs:
+        command: restore
+        projects: src/tom.slnx
 
-- pwsh: |
-    Add-Type -AssemblyName System.IO.Compression.FileSystem;
-    $nupkgPath = (Get-ChildItem '$(Build.ArtifactStagingDirectory)' -Filter 'Unlimitedinf.Tom.*.nupkg' |
-        Where-Object { $_.Name -notlike '*.contracts.*' } |
-        Select-Object -First 1).FullName;
-    $sizeBefore = (Get-Item $nupkgPath).Length;
-    Write-Host "Size before trim: $([math]::Round($sizeBefore / 1MB, 2)) MB";
-    Write-Host "Trimming runtimes in: $nupkgPath";
-    $zip = [System.IO.Compression.ZipFile]::Open($nupkgPath, 'Update');
-    $toRemove = @($zip.Entries | Where-Object {
-        $_.FullName -match '^tools/[^/]+/any/runtimes/' -and
-        $_.FullName -notmatch '^tools/[^/]+/any/runtimes/(linux-x64|win-x64)/'
-    });
-    Write-Host "Removing $($toRemove.Count) entries";
-    $toRemove | ForEach-Object { Write-Host "  $($_.FullName)"; $_.Delete() };
-    $zip.Dispose();
+    - task: DotNetCoreCLI@2
+      displayName: Build solution
+      inputs:
+        command: build
+        projects: src/tom.slnx
+        arguments: '--no-restore --configuration Debug --property:PackageOutputPath=$(Build.ArtifactStagingDirectory)'
 
-    $sizeAfter = (Get-Item $nupkgPath).Length;
-    $pct = [math]::Round(($sizeBefore - $sizeAfter) / $sizeBefore * 100, 1);
-    Write-Host "Size after trim: $([math]::Round($sizeAfter / 1MB, 2)) MB ($pct% smaller)";
-  displayName: Trim runtimes from tool nupkg
+    - pwsh: |
+        Add-Type -AssemblyName System.IO.Compression.FileSystem;
+        $nupkgPath = (Get-ChildItem '$(Build.ArtifactStagingDirectory)' -Filter 'Unlimitedinf.Tom.*.nupkg' |
+            Where-Object { $_.Name -notlike '*.contracts.*' } |
+            Select-Object -First 1).FullName;
+        $sizeBefore = (Get-Item $nupkgPath).Length;
+        Write-Host "Size before trim: $([math]::Round($sizeBefore / 1MB, 2)) MB";
+        Write-Host "Trimming runtimes in: $nupkgPath";
+        $zip = [System.IO.Compression.ZipFile]::Open($nupkgPath, 'Update');
+        $toRemove = @($zip.Entries | Where-Object {
+            $_.FullName -match '^tools/[^/]+/any/runtimes/' -and
+            $_.FullName -notmatch '^tools/[^/]+/any/runtimes/(linux-x64|win-x64)/'
+        });
+        Write-Host "Removing $($toRemove.Count) entries";
+        $toRemove | ForEach-Object { Write-Host "  $($_.FullName)"; $_.Delete() };
+        $zip.Dispose();
 
-- task: DotNetCoreCLI@2
-  displayName: Run unit tests
-  inputs:
-    command: test
-    projects: src/tests/tests.csproj
-    arguments: '--no-restore --configuration Debug --no-build --logger:"console;verbosity=normal"'
+        $sizeAfter = (Get-Item $nupkgPath).Length;
+        $pct = [math]::Round(($sizeBefore - $sizeAfter) / $sizeBefore * 100, 1);
+        Write-Host "Size after trim: $([math]::Round($sizeAfter / 1MB, 2)) MB ($pct% smaller)";
+      displayName: Trim runtimes from tool nupkg
 
-- task: DotNetCoreCLI@2
-  displayName: Publish self-contained (linux-x64)
-  inputs:
-    command: publish
-    publishWebProjects: false
-    projects: src/tom.exe/tom.exe.csproj
-    arguments: '--no-restore --configuration Debug --framework net11.0 --runtime linux-x64 --output $(Build.ArtifactStagingDirectory)/tom.exe/linux-x64/'
-    zipAfterPublish: false
-    modifyOutputPath: false
+    - task: DotNetCoreCLI@2
+      displayName: Run unit tests
+      inputs:
+        command: test
+        projects: src/tests/tests.csproj
+        arguments: '--no-restore --configuration Debug --no-build --logger:"console;verbosity=normal"'
 
-- task: DotNetCoreCLI@2
-  displayName: Publish self-contained (win-x64)
-  inputs:
-    command: publish
-    publishWebProjects: false
-    projects: src/tom.exe/tom.exe.csproj
-    arguments: '--no-restore --configuration Debug --framework net11.0 --runtime win-x64 --output $(Build.ArtifactStagingDirectory)/tom.exe/win-x64/'
-    zipAfterPublish: false
-    modifyOutputPath: false
+    - task: DotNetCoreCLI@2
+      displayName: Publish self-contained (linux-x64)
+      inputs:
+        command: publish
+        publishWebProjects: false
+        projects: src/tom.exe/tom.exe.csproj
+        arguments: '--no-restore --configuration Debug --framework net11.0 --runtime linux-x64 --output $(Build.ArtifactStagingDirectory)/tom.exe/linux-x64/'
+        zipAfterPublish: false
+        modifyOutputPath: false
 
-- pwsh: |
-    Rename-Item -Path '$(Build.ArtifactStagingDirectory)/tom.exe/linux-x64/Unlimitedinf.Tom.Exe' -NewName 'tom' -Force -Verbose;
-    Rename-Item -Path '$(Build.ArtifactStagingDirectory)/tom.exe/win-x64/Unlimitedinf.Tom.Exe.exe' -NewName 'tom.exe' -Force -Verbose;
-  displayName: Rename self-contained output files
+    - task: DotNetCoreCLI@2
+      displayName: Publish self-contained (win-x64)
+      inputs:
+        command: publish
+        publishWebProjects: false
+        projects: src/tom.exe/tom.exe.csproj
+        arguments: '--no-restore --configuration Debug --framework net11.0 --runtime win-x64 --output $(Build.ArtifactStagingDirectory)/tom.exe/win-x64/'
+        zipAfterPublish: false
+        modifyOutputPath: false
 
-- task: DeleteFiles@1
-  displayName: Delete non-exes from publish
-  inputs:
-    sourceFolder: $(Build.ArtifactStagingDirectory)/tom.exe
-    contents: |
-      **/*.pdb
-      **/*.xml
+    - pwsh: |
+        Rename-Item -Path '$(Build.ArtifactStagingDirectory)/tom.exe/linux-x64/Unlimitedinf.Tom.Exe' -NewName 'tom' -Force -Verbose;
+        Rename-Item -Path '$(Build.ArtifactStagingDirectory)/tom.exe/win-x64/Unlimitedinf.Tom.Exe.exe' -NewName 'tom.exe' -Force -Verbose;
+      displayName: Rename self-contained output files
 
-- task: PublishBuildArtifacts@1
-  displayName: Publish build artifacts
-  inputs:
-    pathToPublish: $(Build.ArtifactStagingDirectory)
-    artifactName: drop
-    publishLocation: Container
+    - task: DeleteFiles@1
+      displayName: Delete non-exes from publish
+      inputs:
+        sourceFolder: $(Build.ArtifactStagingDirectory)/tom.exe
+        contents: |
+          **/*.pdb
+          **/*.xml
 
-- pwsh: |
-    # .DESCRIPTION
-    # This is needed since VSTS "Tag build on success" is tagging ALL the builds. This, as a build task, can be conditionalized to only run on the master branches.
-    # In order for this to work for a build/release phase, you MUST check the box to "Allow scripts to access OAuth token".
-    # This script will succeed on Unauthorized, Duplicate Tag, and successful scenarios. This is by design.
-    $tagUrl = "{0}{1}/_apis/git/repositories/{2}/refs?api-version=1.0" -f $env:SYSTEM_TEAMFOUNDATIONCOLLECTIONURI, $env:SYSTEM_TEAMPROJECT, $env:BUILD_REPOSITORY_NAME
-    Write-Host "URL: $tagUrl"
-    $newTag = @"
-    [
-      {
-        "name": "refs/tags/$env:BUILD_BUILDNUMBER",
-        "oldObjectId": "0000000000000000000000000000000000000000",
-        "newObjectId": "$env:BUILD_SOURCEVERSION"
-      }
-    ]
-    "@;
-    $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes((":{0}" -f $env:SYSTEM_ACCESSTOKEN)))
-    $result = Invoke-RestMethod $tagUrl -Method POST -Body $newTag -ContentType "application/json" -Headers @{ Authorization = ("Basic {0}" -f $auth) }
-    $result | ConvertTo-Json -Depth 100 | Out-Host
-  condition: and(succeeded(), eq(variables['Build.Reason'], 'IndividualCI'))
-  displayName: Tag source with build number
-  env:
-    # Have to explicitly map through to grant access
-    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
-    
-- task: NuGetCommand@2
-  condition: and(succeeded(), eq(variables['Build.Reason'], 'IndividualCI'))
-  displayName: NuGet push
-  inputs:
-    command: push
-    packagesToPush: $(Build.ArtifactStagingDirectory)\*.nupkg
-    nuGetFeedType: external
-    publishFeedCredentials: f3d8b226-1860-4e09-81b1-d0a4d3ffcb6f
+    - task: PublishBuildArtifacts@1
+      displayName: Publish build artifacts
+      inputs:
+        pathToPublish: $(Build.ArtifactStagingDirectory)
+        artifactName: drop
+        publishLocation: Container
 
-- pwsh: |
-    $body = @{
-      BuildNumber = '$(Build.BuildNumber)';
-    } | ConvertTo-Json;
-    Invoke-WebRequest -Uri '$(logicappuri-unlimitedinf-update-version-file)' -Method POST -ContentType 'application/json' -Body $body -UseBasicParsing;
-  displayName: Update Version file
+    - pwsh: |
+        $shortSha = '$(Build.SourceVersion)'.Substring(0, 7);
+        $body = @{
+          Title = "Build of $(Build.DefinitionName) $(Build.BuildNumber)+$shortSha failed to build";
+          Description = "``$(Build.SourceVersionMessage)``";
+        } | ConvertTo-Json -Compress;
+        Invoke-RestMethod -Method Post -Uri https://po.tcp.wtf/randommessage -Headers @{ 'x-api-key' = '$(pobot-api-key)' } -ContentType 'application/json' -Body $body;
+      condition: and(failed(), eq(variables.isRelease, true))
+      displayName: Post deployment message (build failure)
 
-- pwsh: |
-    $shortSha = '$(Build.SourceVersion)'.Substring(0, 7);
-    $body = @{
-      Title = "Deployment of $(Build.DefinitionName) $(Build.BuildNumber)+$shortSha was successful";
-      Description = "``$(Build.SourceVersionMessage)``";
-    } | ConvertTo-Json -Compress;
-    Invoke-RestMethod -Method Post -Uri https://po.tcp.wtf/randommessage -Headers @{ 'x-api-key' = '$(pobot-api-key)' } -ContentType 'application/json' -Body $body;
-  displayName: Post deployment message (success)
+- stage: Release
+  dependsOn: Build
+  condition: and(succeeded(), eq(variables.isRelease, true))
+  jobs:
+  - job: Release
+    steps:
+    - checkout: none
 
-- pwsh: |
-    $shortSha = '$(Build.SourceVersion)'.Substring(0, 7);
-    $body = @{
-      Title = "Deployment of $(Build.DefinitionName) $(Build.BuildNumber)+$shortSha failed";
-      Description = "``$(Build.SourceVersionMessage)``";
-    } | ConvertTo-Json -Compress;
-    Invoke-RestMethod -Method Post -Uri https://po.tcp.wtf/randommessage -Headers @{ 'x-api-key' = '$(pobot-api-key)' } -ContentType 'application/json' -Body $body;
-  condition: failed()
-  displayName: Post deployment message (failure)
+    - task: DownloadPipelineArtifact@2
+      displayName: Download packages
+      inputs:
+        source: current
+        artifact: drop
+        patterns: drop/*.nupkg
+        path: $(Agent.BuildDirectory)/tom-drop/
+
+    - pwsh: |
+        # .DESCRIPTION
+        # This is needed since VSTS "Tag build on success" is tagging ALL the builds. This, as a build task, can be conditionalized to only run on the master branches.
+        # In order for this to work for a build/release phase, you MUST check the box to "Allow scripts to access OAuth token".
+        # This script will succeed on Unauthorized, Duplicate Tag, and successful scenarios. This is by design.
+        $tagUrl = "{0}{1}/_apis/git/repositories/{2}/refs?api-version=1.0" -f $env:SYSTEM_TEAMFOUNDATIONCOLLECTIONURI, $env:SYSTEM_TEAMPROJECT, $env:BUILD_REPOSITORY_NAME
+        Write-Host "URL: $tagUrl"
+        $newTag = @"
+        [
+          {
+            "name": "refs/tags/$env:BUILD_BUILDNUMBER",
+            "oldObjectId": "0000000000000000000000000000000000000000",
+            "newObjectId": "$env:BUILD_SOURCEVERSION"
+          }
+        ]
+        "@;
+        $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes((":{0}" -f $env:SYSTEM_ACCESSTOKEN)))
+        $result = Invoke-RestMethod $tagUrl -Method POST -Body $newTag -ContentType "application/json" -Headers @{ Authorization = ("Basic {0}" -f $auth) }
+        $result | ConvertTo-Json -Depth 100 | Out-Host
+      displayName: Tag source with build number
+      env:
+        # Have to explicitly map through to grant access
+        SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+    - task: NuGetCommand@2
+      displayName: NuGet push
+      inputs:
+        command: push
+        packagesToPush: $(Agent.BuildDirectory)\tom-drop\*.nupkg
+        nuGetFeedType: external
+        publishFeedCredentials: f3d8b226-1860-4e09-81b1-d0a4d3ffcb6f
+
+    - pwsh: |
+        $body = @{
+          BuildNumber = '$(Build.BuildNumber)';
+        } | ConvertTo-Json;
+        Invoke-WebRequest -Uri '$(logicappuri-unlimitedinf-update-version-file)' -Method POST -ContentType 'application/json' -Body $body -UseBasicParsing;
+      displayName: Update Version file
+
+    - pwsh: |
+        $shortSha = '$(Build.SourceVersion)'.Substring(0, 7);
+        $body = @{
+          Title = "Deployment of $(Build.DefinitionName) $(Build.BuildNumber)+$shortSha was successful";
+          Description = "``$(Build.SourceVersionMessage)``";
+        } | ConvertTo-Json -Compress;
+        Invoke-RestMethod -Method Post -Uri https://po.tcp.wtf/randommessage -Headers @{ 'x-api-key' = '$(pobot-api-key)' } -ContentType 'application/json' -Body $body;
+      displayName: Post deployment message (success)
+
+    - pwsh: |
+        $shortSha = '$(Build.SourceVersion)'.Substring(0, 7);
+        $body = @{
+          Title = "Deployment of $(Build.DefinitionName) $(Build.BuildNumber)+$shortSha failed";
+          Description = "``$(Build.SourceVersionMessage)``";
+        } | ConvertTo-Json -Compress;
+        Invoke-RestMethod -Method Post -Uri https://po.tcp.wtf/randommessage -Headers @{ 'x-api-key' = '$(pobot-api-key)' } -ContentType 'application/json' -Body $body;
+      condition: failed()
+      displayName: Post deployment message (failure)
