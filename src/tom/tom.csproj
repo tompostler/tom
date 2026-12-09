@@ -12,7 +12,7 @@
     <ToolCommandName>tom</ToolCommandName>
 
     <Description>Various tools and utilities that I've needed or found useful.</Description>
-    <DocumentationFile>$(BaseOutputPath)\$(Configuration)\$(TargetFramework)\$(AssemblyName).xml</DocumentationFile>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
   <ItemGroup>
