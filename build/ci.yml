@@ -20,6 +20,13 @@ steps:
   inputs:
     version: 11.x
 
+# The tests also target net10.0, and the tool installer hides the agent's preinstalled runtimes, so install the net10 runtime alongside the net11 sdk.
+- task: UseDotNet@2
+  displayName: Use net10 runtime
+  inputs:
+    packageType: runtime
+    version: 10.x
+
 - powershell: |
     dotnet tool install nbgv --global --version 3.10.*;
     nbgv cloud --all-vars;
@@ -62,6 +69,13 @@ steps:
     $toRemove | ForEach-Object { Write-Host "  $($_.FullName)"; $_.Delete() };
     $zip.Dispose();
   displayName: Trim runtimes from tool nupkg
+
+- task: DotNetCoreCLI@2
+  displayName: Run unit tests
+  inputs:
+    command: test
+    projects: src/tests/tests.csproj
+    arguments: '--no-restore --configuration Debug --no-build --logger:"console;verbosity=normal"'
 
 - task: DotNetCoreCLI@2
   displayName: Publish self-contained (linux-x64)
