@@ -35,7 +35,6 @@ stages:
   - job: Build
     steps:
     - checkout: self
-      submodules: true
 
     - pwsh: |
         Get-ChildItem -Path Env: | ForEach-Object {
