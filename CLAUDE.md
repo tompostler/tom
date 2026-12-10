@@ -18,6 +18,11 @@ Central package management, so package versions go in `Directory.Packages.props`
   A new command in `tom` is missing from `tom.exe` until it is linked in `tom.exe.csproj` and registered in `src/tom.exe/Program.cs`.
   `tom.exe` leaves out `wss` and does not reference `ws`.
 
+## Releases
+
+Every commit to `main` builds and tests, but the NuGet push, the version-file update and the tag only happen on the twice-daily scheduled run (`build/ci.yml`) or a manual run.
+So a `util` change that number-sequence needs is not on NuGet until the next scheduled run, unless a run is queued by hand.
+
 ## Constraints
 
 - **Changing the target frameworks also means changing `build/ci.yml`.**
