@@ -155,7 +155,7 @@ stages:
         $shortSha = '$(Build.SourceVersion)'.Substring(0, 7);
         $body = @{
           Title = "Build of $(Build.DefinitionName) $(Build.BuildNumber)+$shortSha failed to build";
-          Description = "``$(Build.SourceVersionMessage)``";
+          Description = "``$env:BUILD_SOURCEVERSIONMESSAGE``";
         } | ConvertTo-Json -Compress;
         Invoke-RestMethod -Method Post -Uri https://po.tcp.wtf/randommessage -Headers @{ 'x-api-key' = '$(pobot-api-key)' } -ContentType 'application/json' -Body $body;
       condition: and(failed(), eq(variables.isRelease, true))
@@ -220,7 +220,7 @@ stages:
         $shortSha = '$(Build.SourceVersion)'.Substring(0, 7);
         $body = @{
           Title = "Deployment of $(Build.DefinitionName) $(Build.BuildNumber)+$shortSha was successful";
-          Description = "``$(Build.SourceVersionMessage)``";
+          Description = "``$env:BUILD_SOURCEVERSIONMESSAGE``";
         } | ConvertTo-Json -Compress;
         Invoke-RestMethod -Method Post -Uri https://po.tcp.wtf/randommessage -Headers @{ 'x-api-key' = '$(pobot-api-key)' } -ContentType 'application/json' -Body $body;
       displayName: Post deployment message (success)
@@ -229,7 +229,7 @@ stages:
         $shortSha = '$(Build.SourceVersion)'.Substring(0, 7);
         $body = @{
           Title = "Deployment of $(Build.DefinitionName) $(Build.BuildNumber)+$shortSha failed";
-          Description = "``$(Build.SourceVersionMessage)``";
+          Description = "``$env:BUILD_SOURCEVERSIONMESSAGE``";
         } | ConvertTo-Json -Compress;
         Invoke-RestMethod -Method Post -Uri https://po.tcp.wtf/randommessage -Headers @{ 'x-api-key' = '$(pobot-api-key)' } -ContentType 'application/json' -Body $body;
       condition: failed()
