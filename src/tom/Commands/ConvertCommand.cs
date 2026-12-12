@@ -9,30 +9,37 @@ namespace Unlimitedinf.Tom.Commands
         {
             Command rootCommand = new("convert", "Convert one thing to another.");
 
-            Argument<long> sourceLongArgument = new("source")
+            Argument<string> sourceArgument = new("source")
             {
-                Description = "The source value."
+                Description = "The source value, in the base given by --from. A leading '-' marks a negative number."
             };
             Argument<byte> targetBaseArgument = new("base")
             {
-                Description = "BaseX, where X is [2,36]."
+                Description = "The target baseX, where X is [2,63]."
             };
-            Command baseCommand = new("base", "Convert from base10 to baseX.")
+            Option<byte> fromBaseOption = new("--from", "-f")
             {
-                sourceLongArgument,
+                Description = "The source baseX, where X is [2,63]. Letters are case-insensitive up to base36.",
+                DefaultValueFactory = _ => 10,
+            };
+            Command baseCommand = new("base", "Convert from baseX (default base10) to baseY.")
+            {
+                sourceArgument,
                 targetBaseArgument,
+                fromBaseOption,
             };
             baseCommand.SetAction(parseResult =>
             {
-                long source = parseResult.GetRequiredValue(sourceLongArgument);
+                string source = parseResult.GetRequiredValue(sourceArgument);
                 byte targetBase = parseResult.GetRequiredValue(targetBaseArgument);
-                HandleBase(source, targetBase);
+                byte fromBase = parseResult.GetValue(fromBaseOption);
+                HandleBase(source, fromBase, targetBase);
             });
 
             rootCommand.Subcommands.Add(baseCommand);
             return rootCommand;
         }
 
-        private static void HandleBase(long source, byte @base) => Console.WriteLine(source.ToBaseX(@base));
+        private static void HandleBase(string source, byte fromBase, byte targetBase) => Console.WriteLine(source.FromBaseX(fromBase).ToBaseX(targetBase));
     }
 }

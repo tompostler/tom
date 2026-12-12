@@ -8,6 +8,8 @@ namespace Unlimitedinf.Utilities.Extensions
     /// </summary>
     public static class NumericExtensions
     {
+        private const string BaseXChars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_";
+
         /// <summary>
         /// Convert a number of bytes to a base2 representation
         /// </summary>
@@ -107,8 +109,7 @@ namespace Unlimitedinf.Utilities.Extensions
                 return @this.ToString(CultureInfo.InvariantCulture);
             }
 
-            const string sourceChars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_";
-            string chars = sourceChars.Substring(0, @base);
+            string chars = BaseXChars.Substring(0, @base);
             StringBuilder sb = new();
 
             while (@this > 0)
@@ -118,6 +119,83 @@ namespace Unlimitedinf.Utilities.Extensions
             }
 
             return sb.ToString();
+        }
+    
+
+        /// <summary>
+        /// Given a baseX representation of a number, as produced by <see cref="ToBaseX(long, byte)"/>, convert it back to the number.
+        /// A leading '-' marks a negative number.
+        /// Base2-Base36 accept lowercase letters as well as uppercase, so "ff" and "FF" are both 255 in base16.
+        /// Base37-Base63 are case-sensitive, because there lowercase letters are separate digits.
+        /// </summary>
+        /// <param name="this">Source value to convert</param>
+        /// <param name="base">The base-X notation the source is in. Max of 63.</param>
+        /// <exception cref="FormatException">The source is empty or has a character that is not a digit in the base.</exception>
+        /// <exception cref="OverflowException">The source is outside the range of <see cref="long"/>.</exception>
+        public static long FromBaseX(this string @this, byte @base)
+        {
+            ArgumentNullException.ThrowIfNull(@this);
+
+            bool isNeg = @this.StartsWith('-');
+            ulong magnitude = FromBaseXUnsigned(isNeg ? @this[1..] : @this, @base);
+
+            if (isNeg)
+            {
+                if (magnitude > (ulong)long.MaxValue + 1)
+                {
+                    throw new OverflowException($"'{@this}' in base{@base} is less than {long.MinValue}.");
+                }
+                return unchecked(-(long)magnitude);
+            }
+            else if (magnitude > long.MaxValue)
+            {
+                throw new OverflowException($"'{@this}' in base{@base} is greater than {long.MaxValue}.");
+            }
+            return (long)magnitude;
+        }
+
+        /// <summary>
+        /// Given a baseX representation of a non-negative number, as produced by <see cref="ToBaseX(ulong, byte)"/>, convert it back to the number.
+        /// Base2-Base36 accept lowercase letters as well as uppercase, so "ff" and "FF" are both 255 in base16.
+        /// Base37-Base63 are case-sensitive, because there lowercase letters are separate digits.
+        /// </summary>
+        /// <param name="this">Source value to convert</param>
+        /// <param name="base">The base-X notation the source is in. Max of 63.</param>
+        /// <exception cref="FormatException">The source is empty or has a character that is not a digit in the base.</exception>
+        /// <exception cref="OverflowException">The source is greater than <see cref="ulong.MaxValue"/>.</exception>
+        public static ulong FromBaseXUnsigned(this string @this, byte @base)
+        {
+            ArgumentNullException.ThrowIfNull(@this);
+            if (@base < 2 || @base > 63)
+            {
+                throw new ArgumentOutOfRangeException(nameof(@base), "Maximum of Base63 and minimum of Base2");
+            }
+            if (@this.Length == 0)
+            {
+                throw new FormatException("Source value is empty.");
+            }
+
+            ulong result = 0;
+            foreach (char c in @this)
+            {
+                char digitChar = @base <= 36 ? char.ToUpperInvariant(c) : c;
+                int digit = BaseXChars.IndexOf(digitChar, StringComparison.Ordinal);
+                if (digit < 0 || digit >= @base)
+                {
+                    throw new FormatException($"'{c}' is not a digit in base{@base}.");
+                }
+
+                try
+                {
+                    result = checked((result * @base) + (ulong)digit);
+                }
+                catch (OverflowException)
+                {
+                    throw new OverflowException($"'{@this}' in base{@base} is greater than {ulong.MaxValue}.");
+                }
+            }
+
+            return result;
         }
     }
 }

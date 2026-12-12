@@ -63,5 +63,56 @@ namespace tests.UtilTests
             // Assert
             Assert.AreEqual(target, actual);
         }
+
+        [TestMethod]
+        [DataRow(0L)]
+        [DataRow(42L)]
+        [DataRow(-96869239493027L)]
+        [DataRow(long.MaxValue)]
+        [DataRow(long.MinValue)]
+        public void FromBaseX_RoundTripsToBaseX(long source)
+        {
+            for (byte @base = 2; @base <= 63; @base++)
+            {
+                Assert.AreEqual(source, source.ToBaseX(@base).FromBaseX(@base), $"base{@base}");
+            }
+        }
+
+        [TestMethod]
+        public void FromBaseXUnsigned_RoundTripsMaxValue()
+        {
+            for (byte @base = 2; @base <= 63; @base++)
+            {
+                Assert.AreEqual(ulong.MaxValue, ulong.MaxValue.ToBaseX(@base).FromBaseXUnsigned(@base), $"base{@base}");
+            }
+        }
+
+        [TestMethod]
+        [DataRow("ff", 16, 255L)]
+        [DataRow("Ff", 16, 255L)]
+        [DataRow("kf12oi", 36, 1234567890L)]
+        public void FromBaseX_IsCaseInsensitiveUpToBase36(string source, int @base, long target)
+            => Assert.AreEqual(target, source.FromBaseX((byte)@base));
+
+        [TestMethod]
+        public void FromBaseX_IsCaseSensitiveAboveBase36()
+            => Assert.AreNotEqual("A".FromBaseX(63), "a".FromBaseX(63));
+
+        [TestMethod]
+        [DataRow("", 10)]
+        [DataRow("-", 10)]
+        [DataRow("2", 2)]
+        [DataRow("G", 16)]
+        [DataRow("_", 62)]
+        [DataRow("1 2", 10)]
+        public void FromBaseX_RejectsInvalidDigits(string source, int @base)
+            => _ = Assert.ThrowsExactly<FormatException>(() => source.FromBaseX((byte)@base));
+
+        [TestMethod]
+        [DataRow("9223372036854775808")]
+        [DataRow("-9223372036854775809")]
+        [DataRow("18446744073709551616")]
+        public void FromBaseX_RejectsValuesOutsideLong(string source)
+            => _ = Assert.ThrowsExactly<OverflowException>(() => source.FromBaseX(10));
     }
 }
