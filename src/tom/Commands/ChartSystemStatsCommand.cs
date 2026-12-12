@@ -83,9 +83,12 @@ Set-Content -Path ""Z:\system-stats\data\$((Get-Date).ToString('yyyy-MM-dd_HH-mm
             int mergedLineCount = 0;
             if (merge)
             {
-                mergedFile = new(Path.Combine(dataDir.FullName, "merged_" + Guid.NewGuid().ToString().Split('-').First() + ".txt"));
+                mergedFile = new(Path.Combine(dataDir.FullName, dataDir.Name + ".jsonl"));
+                while (mergedFile.Exists)
+                {
+                    mergedFile = new(Path.Combine(dataDir.FullName, dataDir.Name + "_" + Guid.NewGuid().ToString().Split('-').First() + ".jsonl"));
+                }
                 Console.WriteLine($"[{sw.Elapsed:mm\\:ss\\.ffff}] Merging existing single line data files into {mergedFile.FullName}");
-                mergedFile.Delete();
                 mergedFileWriter = new(mergedFile.OpenWrite());
             }
 
