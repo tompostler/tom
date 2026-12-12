@@ -11,7 +11,7 @@ namespace Unlimitedinf.Tom.Commands
 
             Argument<string> sourceArgument = new("source")
             {
-                Description = "The source value, in the base given by --from. A leading '-' marks a negative number."
+                Description = "The source value of any size, in the base given by --from. A leading '-' marks a negative number."
             };
             Argument<byte> targetBaseArgument = new("base")
             {
@@ -40,6 +40,6 @@ namespace Unlimitedinf.Tom.Commands
             return rootCommand;
         }
 
-        private static void HandleBase(string source, byte fromBase, byte targetBase) => Console.WriteLine(source.FromBaseX(fromBase).ToBaseX(targetBase));
+        private static void HandleBase(string source, byte fromBase, byte targetBase) => Console.WriteLine(source.FromBaseXBigInteger(fromBase).ToBaseX(targetBase));
     }
 }

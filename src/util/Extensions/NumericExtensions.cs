@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 namespace Unlimitedinf.Utilities.Extensions
@@ -178,12 +179,7 @@ namespace Unlimitedinf.Utilities.Extensions
             ulong result = 0;
             foreach (char c in @this)
             {
-                char digitChar = @base <= 36 ? char.ToUpperInvariant(c) : c;
-                int digit = BaseXChars.IndexOf(digitChar, StringComparison.Ordinal);
-                if (digit < 0 || digit >= @base)
-                {
-                    throw new FormatException($"'{c}' is not a digit in base{@base}.");
-                }
+                int digit = ParseBaseXDigit(c, @base);
 
                 try
                 {
@@ -196,6 +192,91 @@ namespace Unlimitedinf.Utilities.Extensions
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Given a source number of any size, convert it to a baseX representation of that number.
+        /// Uses the same digits as <see cref="ToBaseX(long, byte)"/>, so the two agree for any value that fits in a <see cref="long"/>.
+        /// </summary>
+        /// <param name="this">Source value to convert</param>
+        /// <param name="base">The base-X notation to use. Max of 63.</param>
+        public static string ToBaseX(this BigInteger @this, byte @base)
+        {
+            if (@base < 2 || @base > 63)
+            {
+                throw new ArgumentOutOfRangeException(nameof(@base), "Maximum of Base63 and minimum of Base2");
+            }
+            else if (@this.IsZero)
+            {
+                return "0";
+            }
+            else if (@base == 10)
+            {
+                return @this.ToString(CultureInfo.InvariantCulture);
+            }
+
+            bool wasNeg = @this.Sign < 0;
+            BigInteger remaining = BigInteger.Abs(@this);
+            StringBuilder sb = new();
+
+            while (!remaining.IsZero)
+            {
+                remaining = BigInteger.DivRem(remaining, @base, out BigInteger digit);
+                _ = sb.Append(BaseXChars[(int)digit]);
+            }
+            if (wasNeg)
+            {
+                _ = sb.Append('-');
+            }
+
+            char[] chars = new char[sb.Length];
+            sb.CopyTo(0, chars, 0, sb.Length);
+            Array.Reverse(chars);
+            return new string(chars);
+        }
+
+        /// <summary>
+        /// Given a baseX representation of a number of any size, as produced by <see cref="ToBaseX(BigInteger, byte)"/>, convert it back to the number.
+        /// A leading '-' marks a negative number.
+        /// Base2-Base36 accept lowercase letters as well as uppercase, so "ff" and "FF" are both 255 in base16.
+        /// Base37-Base63 are case-sensitive, because there lowercase letters are separate digits.
+        /// </summary>
+        /// <param name="this">Source value to convert</param>
+        /// <param name="base">The base-X notation the source is in. Max of 63.</param>
+        /// <exception cref="FormatException">The source is empty or has a character that is not a digit in the base.</exception>
+        public static BigInteger FromBaseXBigInteger(this string @this, byte @base)
+        {
+            ArgumentNullException.ThrowIfNull(@this);
+            if (@base < 2 || @base > 63)
+            {
+                throw new ArgumentOutOfRangeException(nameof(@base), "Maximum of Base63 and minimum of Base2");
+            }
+
+            bool isNeg = @this.StartsWith('-');
+            int start = isNeg ? 1 : 0;
+            if (@this.Length == start)
+            {
+                throw new FormatException("Source value is empty.");
+            }
+
+            BigInteger result = BigInteger.Zero;
+            for (int i = start; i < @this.Length; i++)
+            {
+                result = (result * @base) + ParseBaseXDigit(@this[i], @base);
+            }
+
+            return isNeg ? -result : result;
+        }
+
+        private static int ParseBaseXDigit(char c, byte @base)
+        {
+            char digitChar = @base <= 36 ? char.ToUpperInvariant(c) : c;
+            int digit = BaseXChars.IndexOf(digitChar, StringComparison.Ordinal);
+            if (digit < 0 || digit >= @base)
+            {
+                throw new FormatException($"'{c}' is not a digit in base{@base}.");
+            }
+            return digit;
         }
     }
 }

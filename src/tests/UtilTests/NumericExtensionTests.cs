@@ -1,4 +1,5 @@
-﻿using Unlimitedinf.Utilities.Extensions;
+﻿using System.Numerics;
+using Unlimitedinf.Utilities.Extensions;
 
 namespace tests.UtilTests
 {
@@ -59,9 +60,12 @@ namespace tests.UtilTests
             // Arrange
             // Act
             string actual = source.ToBaseX((byte)@base);
+            string actualBig = new BigInteger(source).ToBaseX((byte)@base);
 
             // Assert
             Assert.AreEqual(target, actual);
+            Assert.AreEqual(target, actualBig);
+            Assert.AreEqual(source, target.FromBaseXBigInteger((byte)@base));
         }
 
         [TestMethod]
@@ -88,6 +92,23 @@ namespace tests.UtilTests
         }
 
         [TestMethod]
+        public void FromBaseXBigInteger_RoundTripsPastUInt64()
+        {
+            BigInteger[] sources = [(BigInteger.One << 256) - 1, -(BigInteger.One << 64), BigInteger.Pow(10, 100)];
+            foreach (BigInteger source in sources)
+            {
+                for (byte @base = 2; @base <= 63; @base++)
+                {
+                    Assert.AreEqual(source, source.ToBaseX(@base).FromBaseXBigInteger(@base), $"{source} in base{@base}");
+                }
+            }
+        }
+
+        [TestMethod]
+        public void ToBaseXBigInteger_MatchesKnownValue()
+            => Assert.AreEqual(new string('F', 64), ((BigInteger.One << 256) - 1).ToBaseX(16));
+
+        [TestMethod]
         [DataRow("ff", 16, 255L)]
         [DataRow("Ff", 16, 255L)]
         [DataRow("kf12oi", 36, 1234567890L)]
@@ -106,7 +127,10 @@ namespace tests.UtilTests
         [DataRow("_", 62)]
         [DataRow("1 2", 10)]
         public void FromBaseX_RejectsInvalidDigits(string source, int @base)
-            => _ = Assert.ThrowsExactly<FormatException>(() => source.FromBaseX((byte)@base));
+        {
+            _ = Assert.ThrowsExactly<FormatException>(() => source.FromBaseX((byte)@base));
+            _ = Assert.ThrowsExactly<FormatException>(() => source.FromBaseXBigInteger((byte)@base));
+        }
 
         [TestMethod]
         [DataRow("9223372036854775808")]
