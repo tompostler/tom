@@ -5,7 +5,11 @@
 ```sh
 dotnet build src/tom.slnx
 dotnet test src/tests/tests.csproj
+dotnet run --project src/tom -f net11.0 -- <args>
 ```
+
+Validate a change to a CLI command by running it with `dotnet run`, without asking first.
+Run it on each target framework when the change depends on the runtime or the OS, and keep any files it reads or writes in the session scratchpad.
 
 `global.json` pins the SDK and the `Microsoft.Build.NoTargets` version for `_repo`, and `.config/dotnet-tools.json` pins `nbgv`.
 Central package management, so package versions go in `Directory.Packages.props` and the `PackageReference` in the csproj carries no version.
