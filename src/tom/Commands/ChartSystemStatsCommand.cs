@@ -1,8 +1,12 @@
 using ScottPlot;
 using ScottPlot.Plottables;
 using System.CommandLine;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using Unlimitedinf.Utilities.Extensions;
 
 namespace Unlimitedinf.Tom.Commands
 {
@@ -15,11 +19,11 @@ namespace Unlimitedinf.Tom.Commands
         {
             Argument<DirectoryInfo> dataDirArgument = new Argument<DirectoryInfo>("data-dir")
             {
-                Description = "The directory containing one or many files of data to use for generating the charts."
+                Description = "The directory containing one or many files of data to use for generating the charts, or to write a new data file to with --collect."
             }.AcceptExistingOnly();
-            Option<bool> displayScriptOption = new("--script")
+            Option<bool> collectOption = new("--collect")
             {
-                Description = "Instead of generating charts, display the script that should be installed to generate the data files."
+                Description = "Instead of generating charts, write a data file with the current stats of this system. Intended to be run on a schedule."
             };
             Option<bool> mergeOption = new("--merge")
             {
@@ -28,46 +32,25 @@ namespace Unlimitedinf.Tom.Commands
             Command command = new("chart-system-stats", "Given an input of system stat file(s), generate png charts for them.")
             {
                 dataDirArgument,
-                displayScriptOption,
+                collectOption,
                 mergeOption,
             };
             command.SetAction(parseResult =>
             {
                 DirectoryInfo dataDir = parseResult.GetRequiredValue(dataDirArgument);
-                bool displayScript = parseResult.GetValue(displayScriptOption);
+                bool collect = parseResult.GetValue(collectOption);
                 bool merge = parseResult.GetValue(mergeOption);
 
-                Handle(dataDir, displayScript, merge);
+                Handle(dataDir, collect, merge);
             });
             return command;
         }
 
-        private static void Handle(DirectoryInfo dataDir, bool displayScript, bool merge)
+        private static void Handle(DirectoryInfo dataDir, bool collect, bool merge)
         {
-            if (displayScript)
+            if (collect)
             {
-                Console.WriteLine(@"
-$os = Get-CimInstance Win32_OperatingSystem;
-$bootTimeSpan = (New-TimeSpan -Start $os.LastBootUpTime -End (Get-Date));
-$memUsed = $os.TotalVisibleMemorySize - $os.FreePhysicalMemory;
-
-$o = [PSCustomObject]@{
-    Timestamp       = (Get-Date).ToString('o');
-    UptimeHours     = $bootTimeSpan.TotalHours;
-    MemoryUsedBytes = $memUsed * 1KB;
-    Disks           = [PSCustomObject]@{};
-};
-
-foreach ($disk in (Get-WmiObject Win32_LogicalDisk)) {
-    $val = [PSCustomObject]@{
-        UsedBytes  = $disk.Size - $disk.FreeSpace;
-        TotalBytes = $disk.Size;
-    };
-    Add-Member -MemberType NoteProperty -Name $disk.VolumeName -Value $val -InputObject $o.Disks;
-}
-
-Set-Content -Path ""Z:\system-stats\data\$((Get-Date).ToString('yyyy-MM-dd_HH-mm-ss')).json"" -Value ($o | ConvertTo-Json -Compress);
-");
+                Collect(dataDir);
                 return;
             }
 
@@ -332,6 +315,121 @@ Set-Content -Path ""Z:\system-stats\data\$((Get-Date).ToString('yyyy-MM-dd_HH-mm
                         ? double.NaN
                         : seriesInGroup.Sum(s => double.IsNaN(s[i]) ? 0 : s[i]))
                     .ToList();
+            }
+        }
+
+        private static void Collect(DirectoryInfo dataDir)
+        {
+            DateTimeOffset now = DateTimeOffset.Now;
+            (TimeSpan uptime, long memoryUsedBytes) = GetUptimeAndMemoryUsed();
+            SystemStatDataRow dataRow = new()
+            {
+                Timestamp = now,
+                UptimeHours = (float)uptime.TotalHours,
+                MemoryUsedBytes = memoryUsedBytes,
+                Disks = GetDisks(),
+            };
+
+            FileInfo dataFile = new(Path.Combine(dataDir.FullName, now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture) + ".json"));
+            File.WriteAllText(dataFile.FullName, dataRow.ToJsonString() + Environment.NewLine);
+            Console.WriteLine($"Wrote {dataFile.FullName}");
+        }
+
+        // Environment.TickCount64 is not used for uptime because on Windows it includes time asleep on .NET 10 but not on .NET 11.
+        private static (TimeSpan uptime, long memoryUsedBytes) GetUptimeAndMemoryUsed()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                NativeMethods.MemoryStatusEx memoryStatus = new() { Length = (uint)Marshal.SizeOf<NativeMethods.MemoryStatusEx>() };
+                if (!NativeMethods.GlobalMemoryStatusEx(ref memoryStatus))
+                {
+                    throw new Win32Exception(Marshal.GetLastPInvokeError());
+                }
+                return (TimeSpan.FromMilliseconds(NativeMethods.GetTickCount64()), (long)(memoryStatus.TotalPhys - memoryStatus.AvailPhys));
+            }
+
+            if (OperatingSystem.IsLinux())
+            {
+                double uptimeSeconds = double.Parse(File.ReadAllText("/proc/uptime").Split(' ')[0], CultureInfo.InvariantCulture);
+
+                // Lines look like "MemTotal:        5765008 kB"
+                var memoryKiB = File.ReadLines("/proc/meminfo")
+                    .Select(line => line.Split([':', ' '], StringSplitOptions.RemoveEmptyEntries))
+                    .ToDictionary(parts => parts[0], parts => long.Parse(parts[1], CultureInfo.InvariantCulture));
+
+                // MemAvailable instead of MemFree, since MemFree would count the page cache as used
+                return (TimeSpan.FromSeconds(uptimeSeconds), (memoryKiB["MemTotal"] - memoryKiB["MemAvailable"]) * 1024);
+            }
+
+            throw new PlatformNotSupportedException("Collecting system stats is only supported on Windows and Linux.");
+        }
+
+        private static Dictionary<string, SystemStatDataRow.DiskStats> GetDisks()
+        {
+            IEnumerable<DriveInfo> drives = OperatingSystem.IsWindows()
+                ? DriveInfo.GetDrives()
+                : GetLinuxDiskMountPoints().Select(mountPoint => new DriveInfo(mountPoint));
+
+            Dictionary<string, SystemStatDataRow.DiskStats> disks = [];
+            foreach (DriveInfo drive in drives.Where(x => x.IsReady))
+            {
+                // On Linux, VolumeLabel is the mount point.
+                // On Windows, the label can be blank or shared by multiple drives, so fall back to the drive letter.
+                string name = drive.VolumeLabel;
+                if (string.IsNullOrWhiteSpace(name) || disks.ContainsKey(name))
+                {
+                    name = drive.Name.TrimEnd('\\');
+                }
+
+                disks.Add(name, new()
+                {
+                    UsedBytes = drive.TotalSize - drive.TotalFreeSpace,
+                    TotalBytes = drive.TotalSize,
+                });
+            }
+            return disks;
+        }
+
+        /// <summary>
+        /// <see cref="DriveInfo.GetDrives"/> returns every mount on Linux, and its drive type reports things like snaps as fixed disks.
+        /// So go by the mounted device instead, which <see cref="DriveInfo"/> does not expose.
+        /// </summary>
+        private static IEnumerable<string> GetLinuxDiskMountPoints()
+            => File.ReadLines("/proc/mounts")
+                // Lines look like "/dev/sda2 /boot ext4 rw,relatime 0 0"
+                .Select(line => line.Split(' '))
+                .Select(parts => (device: parts[0], mountPoint: UnescapeMountPoint(parts[1])))
+                .Where(x => x.device.StartsWith("/dev/", StringComparison.Ordinal) && !x.device.StartsWith("/dev/loop", StringComparison.Ordinal))
+                .Where(x => x.mountPoint != "/boot" && !x.mountPoint.StartsWith("/boot/", StringComparison.Ordinal))
+                // Bind mounts repeat the device, and would count the same disk more than once
+                .DistinctBy(x => x.device)
+                .Select(x => x.mountPoint);
+
+        // The kernel escapes these characters as octal in /proc/mounts, with the backslash last here so it can't create new escapes
+        private static string UnescapeMountPoint(string mountPoint)
+            => mountPoint.Replace("\\040", " ").Replace("\\011", "\t").Replace("\\012", "\n").Replace("\\134", "\\");
+
+        private static class NativeMethods
+        {
+            [DllImport("kernel32.dll")]
+            public static extern ulong GetTickCount64();
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            public static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+
+            [StructLayout(LayoutKind.Sequential)]
+            public struct MemoryStatusEx
+            {
+                public uint Length;
+                public uint MemoryLoad;
+                public ulong TotalPhys;
+                public ulong AvailPhys;
+                public ulong TotalPageFile;
+                public ulong AvailPageFile;
+                public ulong TotalVirtual;
+                public ulong AvailVirtual;
+                public ulong AvailExtendedVirtual;
             }
         }
 
