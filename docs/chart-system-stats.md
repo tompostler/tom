@@ -2,6 +2,7 @@
 
 `tom chart-system-stats <data-dir> --collect` writes one data file with the current uptime, memory and disk usage.
 Run it on a schedule, then run the command without `--collect` to chart everything in the directory.
+Without a `<data-dir>`, `--collect` writes the same single line of JSON to stdout, which is the quickest way to check what a machine reports.
 `--merge` combines the single-line data files into one `.jsonl` file, which charts the same way.
 
 ## Why the command collects its own data
@@ -25,6 +26,15 @@ DOTNET_ROOT=/home/<user>/.dotnet
 Cron does not read your shell profile.
 Without `DOTNET_ROOT`, `tom` fails with "You must install .NET" when .NET is installed in the home directory.
 Cron also does not expand variables on the `DOTNET_ROOT` line, so write out the full path there.
+
+To grow one file instead of writing a file per sample, leave out the data directory and append stdout:
+
+```cron
+*/5 * * * * $HOME/.dotnet/tools/tom chart-system-stats --collect >> /path/to/data/<host>.jsonl
+```
+
+That file charts as it is, and `--merge` skips it because it has more than one line.
+Don't leave out the data directory while keeping `> /dev/null`, because that discards every sample without an error.
 
 ### Windows
 

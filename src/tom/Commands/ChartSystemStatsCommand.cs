@@ -19,11 +19,12 @@ namespace Unlimitedinf.Tom.Commands
         {
             Argument<DirectoryInfo> dataDirArgument = new Argument<DirectoryInfo>("data-dir")
             {
-                Description = "The directory containing one or many files of data to use for generating the charts, or to write a new data file to with --collect."
+                Description = "The directory containing one or many files of data to use for generating the charts, or to write a new data file to with --collect. Only optional with --collect.",
+                Arity = ArgumentArity.ZeroOrOne,
             }.AcceptExistingOnly();
             Option<bool> collectOption = new("--collect")
             {
-                Description = "Instead of generating charts, write a data file with the current stats of this system. Intended to be run on a schedule."
+                Description = "Instead of generating charts, write a data file with the current stats of this system, or write them to stdout if there is no data-dir. Intended to be run on a schedule."
             };
             Option<bool> mergeOption = new("--merge")
             {
@@ -35,9 +36,16 @@ namespace Unlimitedinf.Tom.Commands
                 collectOption,
                 mergeOption,
             };
+            command.Validators.Add(result =>
+            {
+                if (!result.GetValue(collectOption) && result.GetResult(dataDirArgument) is not { Tokens.Count: > 0 })
+                {
+                    result.AddError("data-dir is required unless using --collect.");
+                }
+            });
             command.SetAction(parseResult =>
             {
-                DirectoryInfo dataDir = parseResult.GetRequiredValue(dataDirArgument);
+                DirectoryInfo dataDir = parseResult.GetValue(dataDirArgument);
                 bool collect = parseResult.GetValue(collectOption);
                 bool merge = parseResult.GetValue(mergeOption);
 
@@ -329,6 +337,13 @@ namespace Unlimitedinf.Tom.Commands
                 MemoryUsedBytes = memoryUsedBytes,
                 Disks = GetDisks(),
             };
+
+            // Only the json can go to stdout here, so that it can be piped or appended to a file
+            if (dataDir == null)
+            {
+                Console.WriteLine(dataRow.ToJsonString());
+                return;
+            }
 
             FileInfo dataFile = new(Path.Combine(dataDir.FullName, now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture) + ".json"));
             File.WriteAllText(dataFile.FullName, dataRow.ToJsonString() + Environment.NewLine);
